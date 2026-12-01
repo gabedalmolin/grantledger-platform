@@ -16,11 +16,13 @@ jobs:
       - uses: actions/checkout@v6
 
       - name: Build both patched runtime images
+        shell: bash
         run: |
           docker build -f apps/api/Dockerfile -t grantledger-api:validation .
           docker build -f apps/worker/Dockerfile -t grantledger-worker:validation .
 
       - name: Verify resolved packages and non-root users
+        shell: bash
         run: |
           for image in grantledger-api:validation grantledger-worker:validation; do
             test "$(docker inspect --format '{{.Config.User}}' "$image")" = node
@@ -34,11 +36,13 @@ jobs:
           done
 
       - name: Verify running container endpoints
+        shell: bash
         run: |
           trap 'docker logs grantledger-api-validation; docker logs grantledger-worker-validation; docker rm -f grantledger-api-validation grantledger-worker-validation' EXIT
           docker run -d --name grantledger-api-validation -e PERSISTENCE_DRIVER=memory -p 127.0.0.1:18080:3000 grantledger-api:validation
           docker run -d --name grantledger-worker-validation -e PERSISTENCE_DRIVER=memory -p 127.0.0.1:19464:9464 grantledger-worker:validation
-          curl --fail --silent --show-error --retry 20 --retry-connrefused --retry-delay 1 http://127.0.0.1:18080/healthz | jq -e '.status == "ok"'
+          curl --fail --silent --show-error --retry 20 --retry-all-errors --retry-connrefused --retry-delay 1 --max-time 3 --retry-max-time 60 http://127.0.0.1:18080/healthz | jq -e '.status == "ok"'
           curl --fail --silent --show-error http://127.0.0.1:18080/readyz | jq -e '.status == "ready"'
-          curl --fail --silent --show-error --retry 20 --retry-connrefused --retry-delay 1 http://127.0.0.1:19464/healthz | jq -e '.status == "ok"'
-          curl --fail --silent --show-error http://127.0.0.1:19464/metrics | grep -q 'grantledger_worker_'
+          curl --fail --silent --show-error --retry 20 --retry-all-errors --retry-connrefused --retry-delay 1 --max-time 3 --retry-max-time 60 http://127.0.0.1:19464/healthz | jq -e '.status == "ok"'
+          curl --fail --silent --show-error http://127.0.0.1:19464/metrics > worker-metrics.txt
+          grep 'grantledger_worker_' worker-metrics.txt
