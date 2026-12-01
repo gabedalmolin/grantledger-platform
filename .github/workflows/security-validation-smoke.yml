@@ -1,0 +1,44 @@
+name: Security Validation Smoke
+
+on:
+  push:
+    branches: [validation/security-baseline]
+
+permissions:
+  contents: read
+
+jobs:
+  runtime-smoke:
+    name: Patched Container Runtime Smoke
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v6
+
+      - name: Build both patched runtime images
+        run: |
+          docker build -f apps/api/Dockerfile -t grantledger-api:validation .
+          docker build -f apps/worker/Dockerfile -t grantledger-worker:validation .
+
+      - name: Verify resolved packages and non-root users
+        run: |
+          for image in grantledger-api:validation grantledger-worker:validation; do
+            test "$(docker inspect --format '{{.Config.User}}' "$image")" = node
+            docker run --rm --entrypoint /bin/sh "$image" -ec '
+              test "$(id -u)" != 0
+              node --version
+              apk info -v musl musl-utils zlib libcrypto3 libssl3
+              test "$(apk version -t "$(apk info -v musl-utils | sed "s/^musl-utils-//")" 1.2.5-r24)" != "<"
+              test "$(apk version -t "$(apk info -v zlib | sed "s/^zlib-//")" 1.3.2-r1)" != "<"
+            '
+          done
+
+      - name: Verify running container endpoints
+        run: |
+          trap 'docker logs grantledger-api-validation; docker logs grantledger-worker-validation; docker rm -f grantledger-api-validation grantledger-worker-validation' EXIT
+          docker run -d --name grantledger-api-validation -e PERSISTENCE_DRIVER=memory -p 127.0.0.1:18080:3000 grantledger-api:validation
+          docker run -d --name grantledger-worker-validation -e PERSISTENCE_DRIVER=memory -p 127.0.0.1:19464:9464 grantledger-worker:validation
+          curl --fail --silent --show-error --retry 20 --retry-connrefused --retry-delay 1 http://127.0.0.1:18080/healthz | jq -e '.status == "ok"'
+          curl --fail --silent --show-error http://127.0.0.1:18080/readyz | jq -e '.status == "ready"'
+          curl --fail --silent --show-error --retry 20 --retry-connrefused --retry-delay 1 http://127.0.0.1:19464/healthz | jq -e '.status == "ok"'
+          curl --fail --silent --show-error http://127.0.0.1:19464/metrics | grep -q 'grantledger_worker_'
