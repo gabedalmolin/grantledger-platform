@@ -1,0 +1,53 @@
+name: Development Critical Dependency Validation
+
+on:
+  push:
+    branches: [validation/dev-critical-security]
+
+permissions:
+  contents: read
+
+jobs:
+  dependency-validation:
+    name: Critical Development Audit (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    steps:
+      - uses: actions/checkout@v6
+
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install locked dependencies
+        shell: bash
+        run: npm ci
+
+      - name: Show resolved development dependencies
+        shell: bash
+        run: npm ls cross-spawn handlebars protobufjs --all
+
+      - name: Require zero critical findings including development dependencies
+        shell: bash
+        run: |
+          npm audit --audit-level=critical --json > full-audit.json
+          node -e "const p=require('./full-audit.json'); if(p.metadata.vulnerabilities.critical!==0) throw Error('Critical findings remain'); console.log(p.metadata.vulnerabilities)"
+
+      - name: Preserve production HIGH vulnerability gate
+        shell: bash
+        run: npm audit --omit=dev --audit-level=high
+
+      - name: Validate patched package behavior
+        shell: bash
+        run: node scripts/validate-dev-critical.cjs
+
+      - name: Upload full audit evidence
+        uses: actions/upload-artifact@v7
+        with:
+          name: full-development-audit-${{ matrix.os }}
+          path: full-audit.json
