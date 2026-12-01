@@ -26,12 +26,23 @@ jobs:
         run: |
           for image in grantledger-api:validation grantledger-worker:validation; do
             test "$(docker inspect --format '{{.Config.User}}' "$image")" = node
-            docker run --rm --entrypoint /bin/sh "$image" -ec '
-              test "$(id -u)" != 0
-              node --version
-              apk info -v musl musl-utils zlib libcrypto3 libssl3
-              test "$(apk version -t "$(apk info -v musl-utils | sed "s/^musl-utils-//")" 1.2.5-r24)" != "<"
-              test "$(apk version -t "$(apk info -v zlib | sed "s/^zlib-//")" 1.3.2-r1)" != "<"
+            docker run --rm --entrypoint node "$image" -e '
+              const fs = require("node:fs");
+              const cp = require("node:child_process");
+              const assert = require("node:assert/strict");
+              assert.notEqual(process.getuid(), 0);
+              console.log(process.version);
+              const packages = new Map(fs.readFileSync("/lib/apk/db/installed", "utf8").trim().split("\n\n").map(block => {
+                const fields = Object.fromEntries(block.split("\n").map(line => [line.slice(0, 1), line.slice(2)]));
+                return [fields.P, fields.V];
+              }));
+              for (const [name, floor] of [["musl-utils", "1.2.5-r24"], ["zlib", "1.3.2-r1"]]) {
+                const version = packages.get(name);
+                assert.ok(version, `${name} must be installed`);
+                console.log(`${name}=${version}`);
+                const comparison = cp.execFileSync("apk", ["version", "-t", version, floor], {encoding: "utf8"}).trim();
+                assert.ok(["=", ">"].includes(comparison), `${name}=${version} must be >=${floor}`);
+              }
             '
           done
 
